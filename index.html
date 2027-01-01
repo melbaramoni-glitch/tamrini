@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="تمريني">
+<title>تمريني — تمرين البيت والصلاة</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%8B%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <main id="view" aria-live="polite"></main>
+  <nav class="tabbar" id="tabbar">
+    <button class="tab" data-act="tab" data-tab="today">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg><span>النهاردة</span>
+    </button>
+    <button class="tab" data-act="tab" data-tab="prayer">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7a8 8 0 0 1 16 0v7"/><path d="M2 21h20"/><path d="M12 6V3.5"/><path d="M10 21v-4a2 2 0 0 1 4 0v4"/></svg><span>الصلاة</span>
+    </button>
+    <button class="tab" data-act="tab" data-tab="progress">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20v-6M12 20V6M20 20v-9"/><path d="M2 20h20"/></svg><span>التقدم</span>
+    </button>
+  </nav>
+  <div id="toast" class="toast" hidden></div>
+  <div id="rest" class="rest-overlay" hidden>
+    <div class="rest-box">
+      <div class="rest-label">راحة</div>
+      <div class="rest-time" id="rest-time">0:60</div>
+      <div class="rest-hint">خد نفسك، وبعدها كمّل التمرين اللي بعده</div>
+      <button class="btn ghost" data-act="skip-rest">عدّي الراحة</button>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
