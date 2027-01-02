@@ -457,10 +457,11 @@ body.in-session .app{ padding-bottom:calc(var(--safe-b) + var(--space-6)); }
 /* ---- lift header: camera button ------------------------------ */
 .lift__side { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .lift__cam {
-  padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line);
-  background: var(--surface-2, #1b2330); color: var(--text-2);
-  font: inherit; font-size: 0.72rem; cursor: pointer;
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--accent);
+  font: inherit; font-size: 0.72rem; font-weight: 600; cursor: pointer;
 }
+.lift__cam:active { background: var(--accent-soft); }
 
 /* ---- form check (camera) ------------------------------------ */
 .form__head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
