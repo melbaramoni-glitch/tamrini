@@ -107,6 +107,13 @@ loadTimings().then((result) => {
 });
 
 if ('serviceWorker' in navigator) {
+  let reloading = false;
+  // a new build taking over mid-visit would otherwise leave this tab on the old files
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => { /* offline support is a bonus, not a requirement */ });
   });
