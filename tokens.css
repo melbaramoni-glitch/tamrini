@@ -1,0 +1,91 @@
+/* ============================================================
+   tamrini · design tokens
+   One source of truth for colour, type, space, radius,
+   elevation and motion. No other file hard-codes a raw value.
+   ============================================================ */
+:root{
+  color-scheme: dark;
+
+  /* raw palette ------------------------------------------------ */
+  --ink-1000:#05080b; --ink-950:#080c11; --ink-900:#0c1119;
+  --ink-850:#111823;  --ink-800:#161f2c; --ink-700:#1f2a3a;
+  --ink-600:#2b394c;  --ink-500:#3c4c62; --ink-400:#5f7189;
+  --ink-300:#8797ac;  --ink-200:#b9c5d4; --ink-100:#e3eaf3; --ink-50:#f6f9fc;
+  --sand-300:#fadfae; --sand-400:#f3c879; --sand-500:#e3ac55; --sand-600:#c08a3a;
+  --mint-300:#9cf0c2; --mint-400:#5be49b; --mint-500:#2fbf75; --mint-600:#1e8e55;
+  --sky-400:#7cc7f5;  --rose-400:#f58a8a; --rose-500:#d86262;
+
+  /* semantic colour -------------------------------------------- */
+  --bg:var(--ink-950);
+  --bg-deep:var(--ink-1000);
+  --surface:var(--ink-850);
+  --surface-2:var(--ink-800);
+  --surface-3:var(--ink-700);
+  --line:rgba(255,255,255,.07);
+  --line-strong:rgba(255,255,255,.13);
+  --text:var(--ink-100);
+  --text-muted:var(--ink-300);
+  --text-faint:var(--ink-400);
+  --accent:var(--sand-400);
+  --accent-strong:var(--sand-500);
+  --accent-ink:#251a06;
+  --accent-soft:rgba(243,200,121,.13);
+  --success:var(--mint-400);
+  --success-soft:rgba(91,228,155,.13);
+  --info:var(--sky-400);
+  --info-soft:rgba(124,199,245,.12);
+  --danger:var(--rose-400);
+  --danger-soft:rgba(245,138,138,.12);
+  --overlay:rgba(3,6,10,.72);
+
+  /* type ------------------------------------------------------- */
+  --font-ui:"Cairo","Segoe UI",system-ui,-apple-system,sans-serif;
+  --font-num:"Cairo",ui-monospace,"SF Mono",monospace;
+  --text-2xs:.6875rem;  /* 11 */
+  --text-xs:.75rem;     /* 12 */
+  --text-sm:.8125rem;   /* 13 */
+  --text-base:.9375rem; /* 15 */
+  --text-md:1.0625rem;  /* 17 */
+  --text-lg:1.25rem;    /* 20 */
+  --text-xl:1.5rem;     /* 24 */
+  --text-2xl:1.875rem;  /* 30 */
+  --text-3xl:2.375rem;  /* 38 */
+  --text-4xl:3rem;      /* 48 */
+  --lh-tight:1.15; --lh-snug:1.35; --lh-base:1.6;
+  --weight-normal:400; --weight-semi:600; --weight-bold:800;
+  --tracking-tight:-.01em; --tracking-wide:.06em;
+
+  /* space (4px base) ------------------------------------------ */
+  --space-1:.25rem; --space-2:.5rem;  --space-3:.75rem; --space-4:1rem;
+  --space-5:1.25rem; --space-6:1.5rem; --space-8:2rem;  --space-10:2.5rem;
+  --space-12:3rem;  --space-16:4rem;
+
+  /* radius ---------------------------------------------------- */
+  --radius-xs:8px; --radius-sm:12px; --radius-md:16px; --radius-lg:22px;
+  --radius-xl:28px; --radius-pill:999px;
+
+  /* elevation ------------------------------------------------- */
+  --shadow-1:0 1px 2px rgba(0,0,0,.35);
+  --shadow-2:0 8px 24px -12px rgba(0,0,0,.7);
+  --shadow-3:0 24px 60px -24px rgba(0,0,0,.85);
+  --shadow-accent:0 14px 34px -16px rgba(243,200,121,.55);
+  --glow-accent:0 0 0 1px rgba(243,200,121,.35), 0 0 40px -8px rgba(243,200,121,.25);
+
+  /* motion ---------------------------------------------------- */
+  --dur-fast:120ms; --dur-base:220ms; --dur-slow:420ms;
+  --ease-out:cubic-bezier(.22,.9,.28,1);
+  --ease-spring:cubic-bezier(.34,1.4,.44,1);
+
+  /* layout ---------------------------------------------------- */
+  --app-max:520px;
+  --tap:48px;
+  --nav-h:64px;
+  --safe-b:env(safe-area-inset-bottom,0px);
+  --safe-t:env(safe-area-inset-top,0px);
+  --z-nav:20; --z-sheet:60; --z-toast:80;
+}
+
+@media (prefers-reduced-motion: reduce){
+  :root{ --dur-fast:1ms; --dur-base:1ms; --dur-slow:1ms; }
+  *,*::before,*::after{ animation-duration:1ms !important; transition-duration:1ms !important; }
+}

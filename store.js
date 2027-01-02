@@ -1,0 +1,166 @@
+/* ============================================================
+   store.js · one small persisted store with schema migrations
+   ------------------------------------------------------------
+   - a single JSON document in localStorage, written debounced
+   - every read goes through hydrate(), so a document written by
+     an older build can never crash a newer one
+   - migrations run in order; each one only upgrades one version
+   ============================================================ */
+
+import { dateKey, todayKey } from './ui.js';
+
+export const SCHEMA_VERSION = 2;
+const KEY = 'tamrini.state';
+const LEGACY = {
+  start: 'tamrini.start',
+  sessions: 'tamrini.sessions',
+  prayer: 'tamrini.prayer',
+  remind: 'tamrini.remind',
+  remindLog: 'tamrini.remindLog'
+};
+
+/** The Egyptian week starts on Saturday. */
+export function startOfWeekKey(d = new Date()) {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  x.setDate(x.getDate() - ((x.getDay() + 1) % 7));
+  return dateKey(x);
+}
+
+function defaults() {
+  return {
+    version: SCHEMA_VERSION,
+    programmeStart: startOfWeekKey(),
+    sessions: {},          // 'YYYY-MM-DD' -> { sessionKey, sets, exercises, minutes, finishedAt, partial }
+    active: null,          // { sessionKey, date, startedAt, sets: { exId: n }, cursor }
+    settings: { reminder: false, sound: true, haptics: true },
+    prayer: null,          // { date, timings, sunrise, hijri, fetchedAt }
+    reminderLog: {},       // 'YYYY-MM-DD.Fajr' -> true
+    ui: { lastTab: 'today' }
+  };
+}
+
+/* ---- migration chain ---------------------------------------- */
+/* v1 kept five loose keys; v2 is one versioned document.        */
+function readLegacy() {
+  const get = (k) => { try { const raw = localStorage.getItem(k); return raw === null ? null : JSON.parse(raw); } catch { return null; } };
+  const start = get(LEGACY.start);
+  const oldSessions = get(LEGACY.sessions) || {};
+  const prayer = get(LEGACY.prayer);
+  const remind = get(LEGACY.remind);
+  const log = get(LEGACY.remindLog) || {};
+  if (!start && !Object.keys(oldSessions).length && !prayer && remind === null) return null;
+
+  const state = defaults();
+  if (typeof start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(start)) state.programmeStart = startOfWeekKey(new Date(`${start}T00:00:00`));
+  for (const [day, v] of Object.entries(oldSessions)) {
+    if (!v || !v.key) continue;
+    state.sessions[day] = {
+      sessionKey: v.key,
+      sets: {},
+      exercises: Number(v.exercises) || 0,
+      minutes: Number(v.minutes) || 0,
+      finishedAt: `${day}T12:00:00`,
+      partial: false
+    };
+  }
+  if (prayer && prayer.timings) {
+    state.prayer = { date: prayer.date || todayKey(), timings: prayer.timings, sunrise: prayer.sunrise || null, hijri: prayer.hijri || '', fetchedAt: Date.now() };
+  }
+  if (remind === true) state.settings.reminder = true;
+  state.reminderLog = log && typeof log === 'object' ? log : {};
+  return state;
+}
+
+const migrations = [
+  {
+    // v1 loose keys -> v2 document
+    from: 1,
+    to: 2,
+    run: (s) => s
+  }
+];
+
+function migrate(raw) {
+  if (!raw) return null;
+  let doc = raw;
+  const version = Number(doc.version) || 1;
+  if (version === 1 && !doc.sessions) return null; // unreadable, start clean
+  for (const step of migrations) {
+    if (version <= step.from) doc = step.run(doc);
+  }
+  doc.version = SCHEMA_VERSION;
+  return doc;
+}
+
+/** Merge into defaults so an old/partial document always has every field. */
+function hydrate(doc) {
+  const base = defaults();
+  if (!doc) return base;
+  return {
+    ...base,
+    ...doc,
+    version: SCHEMA_VERSION,
+    settings: { ...base.settings, ...(doc.settings || {}) },
+    sessions: { ...(doc.sessions || {}) },
+    reminderLog: { ...(doc.reminderLog || {}) },
+    ui: { ...base.ui, ...(doc.ui || {}) },
+    programmeStart: doc.programmeStart || base.programmeStart
+  };
+}
+
+function read() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { raw = null; }
+  if (raw) return hydrate(migrate(raw));
+  const legacy = readLegacy();
+  if (legacy) return hydrate(legacy);
+  return hydrate(null);
+}
+
+/* ---- store -------------------------------------------------- */
+const listeners = new Set();
+let state = read();
+let writeTimer = null;
+
+function flush() {
+  clearTimeout(writeTimer);
+  writeTimer = null;
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* private mode: keep in memory */ }
+}
+
+function scheduleWrite() {
+  clearTimeout(writeTimer);
+  writeTimer = setTimeout(flush, 120);
+}
+
+export const store = {
+  get state() { return state; },
+
+  /** Mutate a draft copy; the store notifies and persists once. */
+  update(mutator) {
+    const draft = structuredClone(state);
+    mutator(draft);
+    state = draft;
+    scheduleWrite();
+    for (const fn of listeners) { try { fn(state); } catch { /* listener errors stay local */ } }
+    return state;
+  },
+
+  subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+
+  /** Wipe progress but keep the chosen settings. */
+  resetProgress() {
+    this.update((s) => {
+      s.sessions = {};
+      s.active = null;
+      s.programmeStart = startOfWeekKey();
+      s.reminderLog = {};
+    });
+  },
+
+  flush
+};
+
+// Never lose the last change when the app is backgrounded or closed.
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+window.addEventListener('pagehide', flush);
