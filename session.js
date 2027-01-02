@@ -28,8 +28,11 @@ function routine() {
 function day() {
   const r = routine();
   const a = store.state.active;
-  const idx = a?.dayIndex ?? 0;
-  return r.days[Math.min(idx, r.days.length - 1)] || r.days[0];
+  if (!r.days.length) {
+    return { id: a?.dayId || 'A', name: a?.dayName || 'تمرين', exercises: [] };
+  }
+  const idx = Math.min(a?.dayIndex ?? 0, r.days.length - 1);
+  return r.days[idx] || r.days[0];
 }
 
 function exercisesOf() {
@@ -76,7 +79,10 @@ function patchActive(fn) {
 
 function ensureActive() {
   const state = store.state;
-  if (state.active) return state.active;
+  // a session started by an older build may not carry the fields we need
+  const live = state.active;
+  if (live && live.routineId && live.entries && live.startedAt && live.dayId) return live;
+  if (live) store.update((s) => { s.active = null; });
   const r = routineOf(state.routines.active || 'home');
   const idx = 0;
   const fresh = {

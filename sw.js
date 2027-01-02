@@ -6,7 +6,7 @@
    only network dependency: network-first, cached copy after.
    ============================================================ */
 
-const VERSION = 'tamrini-v3.0.0';
+const VERSION = 'tamrini-v3.0.1';
 const SHELL = [
   './', './index.html', './styles.css', './tokens.css', './components.css', './app.css',
   './app.js', './ui.js', './store.js', './programme.js', './prayer.js', './views.js', './session.js',
