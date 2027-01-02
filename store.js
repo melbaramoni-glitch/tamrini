@@ -7,9 +7,9 @@
    - migrations run in order; each one only upgrades one version
    ============================================================ */
 
-import { dateKey, todayKey } from './ui.js';
+import { dateKey, todayKey } from './ui.js?v=5';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 const KEY = 'tamrini.state';
 const LEGACY = {
   start: 'tamrini.start',
@@ -34,7 +34,7 @@ function defaults() {
     logs: [],              // every set ever logged: { id, date, routineId, dayId, exId, exName, muscle, index, weight, reps, rpe, note, ts }
     active: null,          // { routineId, dayId, date, startedAt, cursor, entries: { exId: [ {w,r,rpe,note} ] }, restEndsAt }
     settings: { reminder: false, sound: true, haptics: true, unit: 'kg' },
-    routines: { active: 'home', tm: { squat: 40, bench: 40, dead: 60, press: 25 } },
+    routines: { active: 'home', tm: { squat: 40, bench: 40, dead: 60, press: 25 }, edits: {} },
     prayer: null,          // { date, timings, sunrise, hijri, fetchedAt }
     reminderLog: {},       // 'YYYY-MM-DD.Fajr' -> true
     ui: { lastTab: 'today' }
@@ -81,6 +81,16 @@ const migrations = [
     run: (s) => s
   },
   {
+    // v4 lets him add or drop exercises from a routine day, and add extras to one session
+    from: 3,
+    to: 4,
+    run: (s) => ({
+      ...s,
+      routines: { ...(s.routines || {}), edits: (s.routines && s.routines.edits) || {} },
+      active: s.active ? { ...s.active, extra: Array.isArray(s.active.extra) ? s.active.extra : [] } : null
+    })
+  },
+  {
     // v2 stored only "how many exercises"; v3 stores every set with weight, reps, RPE and note
     from: 2,
     to: 3,
@@ -116,7 +126,12 @@ function hydrate(doc) {
     settings: { ...base.settings, ...(doc.settings || {}) },
     sessions: { ...(doc.sessions || {}) },
     logs: Array.isArray(doc.logs) ? doc.logs : [],
-    routines: { ...base.routines, ...(doc.routines || {}), tm: { ...base.routines.tm, ...((doc.routines || {}).tm || {}) } },
+    routines: {
+      ...base.routines,
+      ...(doc.routines || {}),
+      tm: { ...base.routines.tm, ...((doc.routines || {}).tm || {}) },
+      edits: { ...((doc.routines || {}).edits || {}) }
+    },
     reminderLog: { ...(doc.reminderLog || {}) },
     ui: { ...base.ui, ...(doc.ui || {}) },
     programmeStart: doc.programmeStart || base.programmeStart
@@ -162,6 +177,46 @@ export const store = {
   },
 
   subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+
+  /** Everything he has, as one file. */
+  exportJSON() {
+    return JSON.stringify(state, null, 2);
+  },
+
+  /** Replace the whole document with one he picked from a file. */
+  importJSON(text) {
+    let doc = null;
+    try { doc = JSON.parse(text); } catch { return { ok: false, reason: 'الملف مش مقروء' }; }
+    if (!doc || typeof doc !== 'object' || !('sessions' in doc || 'logs' in doc || 'version' in doc)) {
+      return { ok: false, reason: 'ده مش ملف نسخة من تمريني' };
+    }
+    state = hydrate(migrate(doc));
+    flush();
+    for (const fn of listeners) { try { fn(state); } catch { /* listener errors stay local */ } }
+    return { ok: true, logs: state.logs.length, sessions: Object.keys(state.sessions).length };
+  },
+
+  /** Ask the browser to keep this data instead of evicting it. */
+  async persist() {
+    try {
+      if (!navigator.storage || !navigator.storage.persist) return 'unsupported';
+      if (navigator.storage.persisted && await navigator.storage.persisted()) return 'granted';
+      return (await navigator.storage.persist()) ? 'granted' : 'denied';
+    } catch { return 'unsupported'; }
+  },
+
+  async storageInfo() {
+    try {
+      const out = { persisted: false, usage: 0, quota: 0 };
+      if (navigator.storage && navigator.storage.persisted) out.persisted = await navigator.storage.persisted();
+      if (navigator.storage && navigator.storage.estimate) {
+        const est = await navigator.storage.estimate();
+        out.usage = est.usage || 0;
+        out.quota = est.quota || 0;
+      }
+      return out;
+    } catch { return null; }
+  },
 
   /** Wipe progress but keep the chosen settings. */
   resetProgress() {

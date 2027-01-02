@@ -8,12 +8,13 @@
    so an interrupted workout resumes where it stopped.
    ============================================================ */
 
-import { store } from './store.js';
-import { SESSIONS, currentWeek, targetFor, restFor, cueFor } from './programme.js';
-import { routineOf, prescription } from './routines.js';
-import { bestByExercise, lastSetsFor, e1rm, fmtWeight, setVolume, compact } from './tracker.js';
-import { $, $$, icon, esc, clockTime, toast, beep, haptic, todayKey, minutesSince } from './ui.js';
-import { beginRest, endRest } from './ui.js';
+import { store } from './store.js?v=5';
+import { SESSIONS, currentWeek, targetFor, restFor, cueFor } from './programme.js?v=5';
+import { routineOf, prescription } from './routines.js?v=5';
+import { bestByExercise, lastSetsFor, e1rm, fmtWeight, setVolume, compact } from './tracker.js?v=5';
+import { $, $$, icon, esc, clockTime, toast, beep, haptic, todayKey, minutesSince } from './ui.js?v=5';
+import { beginRest, endRest } from './ui.js?v=5';
+import { searchLibrary, exerciseById, muscleName, MUSCLE_ORDER } from './library.js?v=5';
 
 let tickTimer = null;
 
@@ -35,12 +36,20 @@ function day() {
   return r.days[idx] || r.days[0];
 }
 
-function exercisesOf() {
+const HOME_MUSCLE = {
+  'a-warm': 'cardio', 'a-squat': 'legs', 'a-bench': 'chest', 'a-row': 'back',
+  'a-lunge': 'legs', 'a-raise': 'shoulders', 'a-plank': 'core',
+  'b-warm': 'cardio', 'b-run': 'cardio', 'b-squat': 'legs', 'b-push': 'chest', 'b-bridge': 'legs', 'b-cool': 'cardio',
+  'c-warm': 'cardio', 'c-rdl': 'legs', 'c-press': 'shoulders', 'c-goblet': 'legs', 'c-crunch': 'core', 'c-side': 'core'
+};
+
+function baseExercises() {
   const r = routine();
   if (r.id === 'home') {
     const key = store.state.active?.dayId || 'A';
     return (SESSIONS[key] || SESSIONS.A).exercises.map((e) => ({
-      id: e.id, name: e.name, muscle: e.kind === 'cardio' ? 'cardio' : (e.name.includes('بطن') ? 'core' : 'legs'),
+      id: e.id, name: e.name,
+      muscle: HOME_MUSCLE[e.id] || (e.kind === 'cardio' ? 'cardio' : (e.name.includes('بطن') ? 'core' : 'legs')),
       sets: targetFor(e, currentWeek(store.state.programmeStart)).sets,
       reps: targetFor(e, currentWeek(store.state.programmeStart)).reps,
       rest: restFor(e, currentWeek(store.state.programmeStart)),
@@ -48,6 +57,27 @@ function exercisesOf() {
     }));
   }
   return day().exercises;
+}
+
+/** Which routine day the edits belong to. */
+function editKey() {
+  const r = routine();
+  const a = store.state.active;
+  return `${r.id}:${a?.dayIndex ?? 0}`;
+}
+
+/** The day's own exercises, plus what he added, minus what he dropped. */
+function exercisesOf() {
+  const base = baseExercises();
+  const edits = store.state.routines.edits?.[editKey()] || {};
+  const removed = new Set(edits.remove || []);
+  const kept = base.filter((x) => !removed.has(x.id));
+  const added = (edits.add || []).map((id) => exerciseById(id)).filter(Boolean);
+  const extras = (store.state.active?.extra || []).map((id) => exerciseById(id)).filter(Boolean);
+  const seen = new Set();
+  return [...kept, ...added, ...extras]
+    .filter((x) => (seen.has(x.id) ? false : (seen.add(x.id), true)))
+    .map((x) => (x.cue ? x : { ...x, cue: x.equipment || '' }));
 }
 
 function rxFor(ex) {
@@ -145,6 +175,16 @@ function setRow(ex, row, i, rx) {
   </div>` : ''}`;
 }
 
+/** One tap to fill this lift with the numbers he did last time. */
+function lastChip(ex) {
+  const last = lastSetsFor(store.state.logs, ex.id, 1)[0];
+  if (!last || store.state.active?.entries?.[ex.id]?.some((r) => r.done)) return '';
+  const weight = Number(last.weight) ? `${fmtWeight(last.weight)} كجم` : 'وزن الجسم';
+  return `<button class="last-chip" data-act="fill-last" data-ex="${esc(ex.id)}">
+    ${icon('timer')} آخر مرة ${weight} × ${last.reps} · سجّل زيها
+  </button>`;
+}
+
 function liftCard(ex) {
   const rx = rxFor(ex);
   const rows = rowsFor(ex, rx);
@@ -155,10 +195,14 @@ function liftCard(ex) {
     <header class="lift__head">
       <div>
         <div class="lift__name">${esc(ex.name)}</div>
-        <div class="lift__sub">${esc(ex.muscle || '')} · ${done}/${rows.length} سِت${rx.label ? ' · ' + esc(rx.label) : ''}</div>
+        <div class="lift__sub">${esc(muscleName(ex.muscle) || ex.muscle || '')} · ${done}/${rows.length} سِت${rx.label ? ' · ' + esc(rx.label) : ''}</div>
       </div>
-      ${all ? `<span class="done-pill">${icon('check')} تم</span>` : `<span class="lift__count">${done}/${rows.length}</span>`}
+      <div class="lift__side">
+        <button class="lift__cam" data-act="open-form" data-ex="${esc(ex.id)}" aria-label="صوّر السِت بالكاميرا">صوّر</button>
+        ${all ? `<span class="done-pill">${icon('check')} تم</span>` : `<span class="lift__count">${done}/${rows.length}</span>`}
+      </div>
     </header>
+    ${lastChip(ex)}
     ${cue ? `<div class="lift__cue">${esc(cue)}</div>` : ''}
     <div class="set-table">
       <div class="set-head"><span>سِت</span><span>عدة</span><span>كجم</span><span></span><span></span></div>
@@ -185,11 +229,82 @@ function totals() {
   return { done, planned, volume };
 }
 
+
+/** What the camera screen needs to know about the open lift. */
+export function activeExercise(id) {
+  const ex = exercisesOf().find((x) => x.id === id);
+  if (!ex) return null;
+  const rx = rxFor(ex);
+  return { id: ex.id, name: ex.name, sets: rx.sets, reps: rx.reps, unit: ex.unit || 'عدة', muscle: ex.muscle };
+}
+
+/** Save a set that was counted on the camera screen into the next free row. */
+export function logFromCamera(id, reps) {
+  const ex = exercisesOf().find((x) => x.id === id);
+  if (!ex) return false;
+  const rx = rxFor(ex);
+  const rows = rowsFor(ex, rx);
+  const i = rows.findIndex((r) => !r.done);
+  if (i < 0) return false;
+  logSet(ex, { ...rows[i], reps: Number(reps) || rows[i].reps }, i);
+  return true;
+}
+
+/* ---- the exercise picker ------------------------------------ */
+
+/** A full screen list, so it works with one hand and no overlay tricks. */
+function pickerView() {
+  const ui = store.state.ui.picker || {};
+  const muscle = ui.muscle || null;
+  const current = exercisesOf();
+  const inSession = new Set(current.map((x) => x.id));
+  const chip = (key, label) => `<button class="chip-btn${(muscle || null) === key ? ' is-on' : ''}"
+    data-act="picker-muscle" data-v="${key || ''}">${label}</button>`;
+
+  const currentRows = current.map((x) => `<div class="lib-row">
+      <div class="lib-row__main">
+        <div class="lib-row__name">${esc(x.name)}</div>
+        <div class="lib-row__sub">${esc(muscleName(x.muscle) || x.muscle || '')}${x.equipment ? ' · ' + esc(x.equipment) : ''}</div>
+      </div>
+      <button class="lib-btn lib-btn--on" data-act="drop-ex" data-id="${esc(x.id)}">شيل</button>
+    </div>`).join('');
+
+  const libRows = searchLibrary('', muscle).filter((x) => !inSession.has(x.id)).map((x) => `<div class="lib-row" data-name="${esc(x.name)} ${esc(muscleName(x.muscle))} ${esc(x.equipment)}">
+      <div class="lib-row__main">
+        <div class="lib-row__name">${esc(x.name)}</div>
+        <div class="lib-row__sub">${esc(muscleName(x.muscle))} · ${esc(x.equipment)} · ${x.sets}×${x.reps}</div>
+      </div>
+      <button class="lib-btn" data-act="add-lib" data-id="${esc(x.id)}">أضف</button>
+      <button class="lib-btn lib-btn--ghost" data-act="add-routine" data-id="${esc(x.id)}">للروتين</button>
+    </div>`).join('');
+
+  return `<div class="view picker">
+    <header class="picker__head">
+      <button class="icon-btn" data-act="close-picker" aria-label="رجوع">→</button>
+      <div>
+        <div class="h2">تعديل التمرين</div>
+        <div class="tiny faint">${current.length} تمرين في التمرين ده</div>
+      </div>
+    </header>
+    <input class="sheet__search" type="search" inputmode="search" placeholder="دوّر على تمرين…" data-picker="q">
+    <div class="chip-row">${chip(null, 'الكل')}${MUSCLE_ORDER.map((m) => chip(m, muscleName(m))).join('')}</div>
+    <section class="card fade-in">
+      <div class="sheet__label">في التمرين</div>
+      ${currentRows}
+    </section>
+    <section class="card fade-in">
+      <div class="sheet__label">مكتبة التمارين · ${searchLibrary('', muscle).length}</div>
+      ${libRows || '<p class="muted tiny">مفيش تمارين في القسم ده.</p>'}
+    </section>
+  </div>`;
+}
+
 export const sessionView = {
   name: 'session',
 
   render() {
     const a = ensureActive();
+    if (store.state.ui.picker?.open) return pickerView();
     const exs = exercisesOf();
     const t = totals();
     const r = routine();
@@ -215,12 +330,18 @@ export const sessionView = {
 
       <div class="lifts">${exs.map(liftCard).join('')}</div>
 
+      <button class="btn btn--ghost btn--block" data-act="open-picker">+ زوّد تمرين أو شيل واحد</button>
       <button class="btn btn--finish btn--block btn--lg" data-act="finish">${icon('check')} خلّص التمرين</button>
     </div>`;
   },
 
   mount() {
     clearInterval(tickTimer);
+    // the picker is fixed to the screen, so it cannot live inside a transformed view
+    document.querySelectorAll('body > .sheet, body > .sheet-back').forEach((n) => n.remove());
+    const back = document.querySelector('#view .sheet-back');
+    const sheet = document.querySelector('#view .sheet');
+    if (back && sheet) { document.body.appendChild(back); document.body.appendChild(sheet); }
     tickTimer = setInterval(() => {
       const a = store.state.active;
       const node = $('#wk-timer');
@@ -228,7 +349,10 @@ export const sessionView = {
     }, 1000);
   },
 
-  unmount() { clearInterval(tickTimer); },
+  unmount() {
+    clearInterval(tickTimer);
+    document.querySelectorAll('body > .sheet, body > .sheet-back').forEach((n) => n.remove());
+  },
 
   action(act, el) {
     const a = ensureActive();
@@ -284,6 +408,84 @@ export const sessionView = {
       return true;
     }
 
+    if (act === 'open-form') {
+      location.hash = `#/form/${exId}`;
+      return true;
+    }
+
+    if (act === 'open-picker') {
+      store.update((st) => { st.ui.picker = { open: true, muscle: null }; });
+      rerender();
+      return true;
+    }
+
+    if (act === 'close-picker') {
+      store.update((st) => { st.ui.picker = { open: false, muscle: null }; });
+      rerender();
+      return true;
+    }
+
+    if (act === 'picker-muscle') {
+      const v = el.dataset.v || null;
+      store.update((st) => { st.ui.picker = { open: true, muscle: v }; });
+      rerender();
+      return true;
+    }
+
+    if (act === 'add-lib' || act === 'add-routine') {
+      const id = el.dataset.id;
+      if (!exerciseById(id)) return true;
+      if (act === 'add-lib') {
+        patchActive((st) => { st.extra = [...new Set([...(st.extra || []), id])]; });
+        toast('زوّدناه في التمرين ده');
+      } else {
+        store.update((st) => {
+          const k = editKey();
+          const ed = st.routines.edits[k] || { add: [], remove: [] };
+          ed.add = [...new Set([...(ed.add || []), id])];
+          ed.remove = (ed.remove || []).filter((x) => x !== id);
+          st.routines.edits[k] = ed;
+        });
+        toast('بقى جزء من التمرين ده');
+      }
+      rerender();
+      return true;
+    }
+
+    if (act === 'drop-ex') {
+      const id = el.dataset.id;
+      const inBase = baseExercises().some((x) => x.id === id);
+      store.update((st) => {
+        const k = editKey();
+        const ed = st.routines.edits[k] || { add: [], remove: [] };
+        ed.add = (ed.add || []).filter((x) => x !== id);
+        if (inBase) ed.remove = [...new Set([...(ed.remove || []), id])];
+        st.routines.edits[k] = ed;
+        if (st.active) st.active.extra = (st.active.extra || []).filter((x) => x !== id);
+        if (st.active?.entries) delete st.active.entries[id];
+      });
+      rerender();
+      return true;
+    }
+
+    if (act === 'fill-last') {
+      const ex = exercisesOf().find((x) => x.id === exId);
+      if (!ex) return true;
+      const rx = rxFor(ex);
+      const last = lastSetsFor(store.state.logs, exId, rx.sets);
+      if (!last.length) return true;
+      patchActive((st) => {
+        st.entries = st.entries || {};
+        st.entries[exId] = Array.from({ length: rx.sets }, (_, i) => {
+          const p = last[i] || last[last.length - 1];
+          return { reps: p.reps, weight: p.weight, rpe: null, note: '', done: false, details: false };
+        });
+      });
+      toast('جبت أرقام آخر مرة');
+      rerender();
+      return true;
+    }
+
     if (act === 'pause') {
       patchActive((s) => { s.paused = s.paused ? 0 : Date.now() - s.startedAt; });
       toast(a.paused ? 'الوقت شغال تاني' : 'الوقت واقف');
@@ -297,6 +499,13 @@ export const sessionView = {
 
   /** Keep typed values in the store as he types, not only on check. */
   input(el) {
+    if (el.dataset.picker === 'q') {
+      const q = el.value.trim();
+      $$('.lib-row[data-name]').forEach((row) => {
+        row.hidden = q ? !(row.dataset.name || '').includes(q) : false;
+      });
+      return;
+    }
     const exId = el.dataset.ex;
     const i = Number(el.dataset.i);
     const field = el.dataset.field;
@@ -363,7 +572,7 @@ function finish() {
 
   store.update((s) => {
     s.sessions[a.date] = {
-      sessionKey: a.dayId, dayId: a.dayId, dayName: a.dayName, routineId: a.routineId,
+      sessionKey: a.dayId, dayId: a.dayId, dayName: a.dayName, routineId: a.routineId, dayIndex: a.dayIndex,
       sets: t.done, exercises, minutes, volume: Math.round(t.volume),
       finishedAt: new Date().toISOString(), partial: t.done < t.planned,
       prs: [...new Set(prs)]
@@ -382,4 +591,5 @@ function rerender() {
   const host = $('#view');
   if (!host || !store.state.active) return;
   host.innerHTML = sessionView.render();
+  sessionView.mount();
 }

@@ -2,14 +2,14 @@
    trackerViews.js · history, post-workout summary, routines
    ============================================================ */
 
-import { store } from './store.js';
-import { ROUTINES, TM_LABELS, routineOf } from './routines.js';
+import { store } from './store.js?v=5';
+import { ROUTINES, TM_LABELS, routineOf } from './routines.js?v=5';
 import {
   sessionsFrom, weeklyVolume, muscleVolume, bestByExercise, barChart, lineChart,
   e1rmSeries, compact, fmtWeight, muscleLabel, sessionStats
-} from './tracker.js';
-import { $, icon, esc, toast, longDate, fromKey, humanLeft } from './ui.js';
-import { startSession } from './session.js';
+} from './tracker.js?v=5';
+import { $, icon, esc, toast, longDate, fromKey, humanLeft } from './ui.js?v=5';
+import { startSession } from './session.js?v=5';
 
 const PERIODS = [
   { id: 'month', label: 'الشهر', days: 30 },
@@ -96,6 +96,16 @@ export const historyView = {
       return true;
     }
     if (act === 'start') { startSession(); return true; }
+    if (act === 'open-session') {
+      const date = el.dataset.date;
+      store.update((s) => { s.ui.openSession = s.ui.openSession === date ? null : date; });
+      return true;
+    }
+    if (act === 'repeat-session') {
+      const rec = store.state.sessions[el.dataset.date];
+      startSession({ routineId: rec?.routineId || 'home', dayIndex: rec?.dayIndex });
+      return true;
+    }
     return false;
   }
 };
@@ -105,7 +115,23 @@ function sessionCard(s) {
   const rec = store.state.sessions[s.date];
   const prs = rec?.prs || [];
   const d = fromKey(s.date);
-  return `<div class="hist">
+  const open = store.state.ui.openSession === s.date;
+  const sets = store.state.logs.filter((l) => l.date === s.date);
+  const byEx = [];
+  for (const log of sets) {
+    let group = byEx.find((g) => g.exId === log.exId);
+    if (!group) { group = { exId: log.exId, name: log.exName, muscle: log.muscle, sets: [] }; byEx.push(group); }
+    group.sets.push(log);
+  }
+  const detail = open ? `<div class="hist__detail">
+      ${byEx.map((g) => `<div class="hist__ex">
+        <div class="hist__exname">${esc(g.name || '')}<span>${esc(muscleLabel(g.muscle))}</span></div>
+        <div class="hist__exsets">${g.sets.map((x) => `<span class="set-pill">${Number(x.weight) ? fmtWeight(x.weight) + '×' : 'BW×'}${x.reps}</span>`).join('')}</div>
+      </div>`).join('')}
+      <button class="btn btn--ghost btn--block" data-act="repeat-session" data-date="${esc(s.date)}">كرر التمرين ده</button>
+    </div>` : '';
+
+  return `<div class="hist${open ? ' hist--open' : ''}">
     <div class="hist__head">
       <div>
         <div class="hist__name">${esc(rec?.dayName || s.dayName || 'تمرين')} ${prs.length ? '<span class="pr-badge">PR</span>' : ''}</div>
@@ -118,6 +144,10 @@ function sessionCard(s) {
       <div><b>${rec?.minutes || 0}</b><span>دقيقة</span></div>
       <div><b>${st.sets}</b><span>سِت</span></div>
     </div>
+    <button class="hist__toggle" data-act="open-session" data-date="${esc(s.date)}">
+      ${open ? 'اقفل' : 'شوف التفاصيل'}
+    </button>
+    ${detail}
   </div>`;
 }
 
@@ -170,7 +200,7 @@ export const summaryView = {
 
       ${prs.length ? `<section class="card card--accent pr-card">
         <div class="pr-card__title">${icon('bolt')} أرقام قياسية جديدة</div>
-        ${prs.map(([, v]) => `<div class="pr-row"><b>${esc(v.name)}</b><span>${fmtWeight(v.top)} كجم × ${v.topReps}</span></div>`).join('')}
+        ${prs.map(([, v]) => `<div class="pr-row"><b>${esc(v.name)}</b><span class="num" dir="ltr">${v.topReps} × ${fmtWeight(v.top)} كجم</span></div>`).join('')}
       </section>` : ''}
 
       <section class="card">
@@ -178,7 +208,7 @@ export const summaryView = {
         <div class="sum-list">
           ${[...byEx.values()].map((v) => `<div class="sum-row">
             <span class="sum-name">${esc(v.name)} ${v.pr ? '<span class="pr-badge">PR</span>' : ''}</span>
-            <span class="sum-top">${v.top ? `${fmtWeight(v.top)} × ${v.topReps}` : 'وزن الجسم'}</span>
+            <span class="sum-top num" dir="ltr">${v.top ? `${v.topReps} × ${fmtWeight(v.top)}` : 'BW'}</span>
             <span class="sum-sets">${v.sets} سِت</span>
           </div>`).join('')}
         </div>

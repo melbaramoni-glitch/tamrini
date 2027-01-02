@@ -5,24 +5,24 @@
    swapping them, so no view touches the document directly.
    ============================================================ */
 
-import { store } from './store.js';
+import { store } from './store.js?v=5';
 import {
   SESSIONS, SCHEDULE, SCHEDULE_LABEL, TOTAL_WEEKS, currentWeek, sessionFor, nextTraining,
   targetFor, weekFocus
-} from './programme.js';
+} from './programme.js?v=5';
 import {
   LOC, PRAYERS, REMIND_MIN, cached, isFresh, loadTimings, nextPrayer, todayTimes,
   qibla, maybeRemind
-} from './prayer.js';
+} from './prayer.js?v=5';
 import {
   $, $$, icon, esc, toast, beep, haptic, humanLeft, longDate, greeting, todayKey,
   fromKey, askNotifications, DAY_NAMES
-} from './ui.js';
+} from './ui.js?v=5';
 import {
   compact, fmtWeight, bestByExercise, muscleVolume, e1rmSeries, lineChart, muscleLabel
-} from './tracker.js';
-import { startSession } from './session.js';
-import { routineOf } from './routines.js';
+} from './tracker.js?v=5';
+import { startSession } from './session.js?v=5';
+import { routineOf } from './routines.js?v=5';
 
 /* ---- shared pieces ------------------------------------------ */
 
@@ -505,6 +505,21 @@ export const progressView = {
       ${recordsSection(state)}
 
       <section class="card fade-in">
+        <div class="card-head">
+          <div>
+            <div class="h2">بياناتي</div>
+            <div class="sub" id="storage-line">كل حاجة محفوظة على التليفون</div>
+          </div>
+          <span class="chip" id="storage-chip">محلي</span>
+        </div>
+        <p class="muted tiny" style="margin:var(--space-3) 0 var(--space-4)">نزّل نسخة من كل حاجة عندك — التمارين، السِتات، أرقامك القياسية، وإعداداتك — في ملف واحد. لو التليفون ضاع أو المتصفح اتمسح، ترجّعها من الملف ده.</p>
+        <button class="btn btn--primary btn--block" data-act="export-data">نزّل نسخة من بياناتي</button>
+        <button class="btn btn--ghost btn--block" style="margin-top:var(--space-2)" data-act="import-data">رجّع من ملف</button>
+        <input type="file" id="import-file" accept="application/json,.json" hidden>
+        <button class="btn btn--ghost btn--block" style="margin-top:var(--space-2)" data-act="keep-data">خلّي المتصفح يحتفظ بيها</button>
+      </section>
+
+      <section class="card fade-in">
         <div class="h2">إعادة الضبط</div>
         <p class="tiny faint" style="margin:var(--space-2) 0 var(--space-4)">لو عايز تبدأ الـ8 أسابيع من أول وجديد، ده بيمسح التقدم المسجل بس.</p>
         <button class="btn btn--danger btn--block" data-act="reset">ابدأ من الأول</button>
@@ -512,7 +527,66 @@ export const progressView = {
     </div>`;
   },
 
+  mount() {
+    const input = document.getElementById('import-file');
+    if (input && !input.dataset.wired) {
+      input.dataset.wired = '1';
+      input.addEventListener('change', async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        const text = await file.text();
+        const res = store.importJSON(text);
+        if (res.ok) {
+          toast(`رجعت ${res.logs} سِت من ${res.sessions} تمرين`);
+          location.hash = '#/today';
+          setTimeout(() => { location.hash = '#/progress'; }, 60);
+        } else {
+          toast(res.reason || 'الملف مش مقروء');
+        }
+        input.value = '';
+      });
+    }
+    const line = document.getElementById('storage-line');
+    const chip = document.getElementById('storage-chip');
+    store.storageInfo().then((info) => {
+      if (!info || !line) return;
+      const mb = info.usage ? Math.max(1, Math.round(info.usage / 1024 / 1024 * 10) / 10) : 0;
+      line.textContent = info.persisted
+        ? `المتصفح وافق يحتفظ بيها · ${mb ? mb + ' ميجا' : 'حجم صغير'}`
+        : 'محفوظة على التليفون، بس المتصفح ممكن يمسحها لو المساحة قلت';
+      if (chip) {
+        chip.textContent = info.persisted ? 'محمي' : 'محلي';
+        chip.classList.toggle('chip--accent', !!info.persisted);
+      }
+    });
+  },
+
   action(act) {
+    if (act === 'export-data') {
+      const blob = new Blob([store.exportJSON()], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tamrini-backup-${todayKey()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast('نزّلنا نسخة من بياناتك');
+      return true;
+    }
+    if (act === 'import-data') {
+      document.getElementById('import-file')?.click();
+      return true;
+    }
+    if (act === 'keep-data') {
+      store.persist().then((res) => {
+        toast(res === 'granted' ? 'تمام، المتصفح هيحتفظ ببياناتك' : 'المتصفح رفض دلوقتي — جرّب تاني بعد شوية');
+        const line = document.getElementById('storage-line');
+        if (line && res === 'granted') line.textContent = 'المتصفح وافق يحتفظ بيها';
+      });
+      return true;
+    }
     if (act === 'reset') {
       if (confirm('متأكد؟ هتمسح كل التقدم ونبدأ الأسبوع الأول من جديد.')) {
         store.resetProgress();

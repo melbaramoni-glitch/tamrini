@@ -2,16 +2,17 @@
    app.js · boot, hash router, one delegated click handler
    ============================================================ */
 
-import { store } from './store.js';
-import { todayView, prayerView, progressView } from './views.js';
-import { sessionView } from './session.js';
-import { historyView, summaryView, routinesView } from './trackerViews.js';
-import { loadTimings } from './prayer.js';
-import { $, $$, beginRest, endRest, addRest, restRemaining } from './ui.js';
+import { store } from './store.js?v=5';
+import { todayView, prayerView, progressView } from './views.js?v=5';
+import { sessionView } from './session.js?v=5';
+import { formView } from './camera.js?v=5';
+import { historyView, summaryView, routinesView } from './trackerViews.js?v=5';
+import { loadTimings } from './prayer.js?v=5';
+import { $, $$, beginRest, endRest, addRest, restRemaining } from './ui.js?v=5';
 
 const routes = {
   today: todayView, history: historyView, progress: progressView, prayer: prayerView,
-  session: sessionView, summary: summaryView, routines: routinesView
+  session: sessionView, summary: summaryView, routines: routinesView, form: formView
 };
 let current = null;
 let currentName = '';
@@ -48,8 +49,9 @@ export function render({ scroll = true } = {}) {
       <p class="muted tiny" style="margin-top:var(--space-3)">اقفل التطبيق وافتحه تاني. تقدمك محفوظ.</p></div></div>`;
   }
 
-  document.body.classList.toggle('in-session', name === 'session');
-  $('#app').classList.toggle('app--session', name === 'session');
+  const immersive = name === 'session' || name === 'form';
+  document.body.classList.toggle('in-session', immersive);
+  $('#app').classList.toggle('app--session', immersive);
   paintTabs(name);
   if (scroll) window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
 }
@@ -105,6 +107,12 @@ loadTimings().then((result) => {
   if (!result.timings) return;
   if (currentName !== 'session') render({ scroll: false });
 });
+
+// ask the browser once to keep his training history instead of evicting it
+if (!store.state.settings.persistAsked) {
+  store.update((st) => { st.settings.persistAsked = true; });
+  store.persist().catch(() => { /* older browsers: the data still saves, just not pinned */ });
+}
 
 if ('serviceWorker' in navigator) {
   let reloading = false;

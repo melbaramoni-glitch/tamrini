@@ -6,11 +6,11 @@
    only network dependency: network-first, cached copy after.
    ============================================================ */
 
-const VERSION = 'tamrini-v3.0.4';
+const VERSION = 'tamrini-v3.2.0';
 const SHELL = [
-  './', './index.html', './styles.css', './tokens.css', './components.css', './app.css',
-  './app.js', './ui.js', './store.js', './programme.js', './prayer.js', './views.js', './session.js',
-  './routines.js', './tracker.js', './trackerViews.js',
+  './', './index.html', './styles.css?v=5', './tokens.css?v=5', './components.css?v=5', './app.css?v=5',
+  './app.js?v=5', './ui.js?v=5', './store.js?v=5', './programme.js?v=5', './prayer.js?v=5', './views.js?v=5', './session.js?v=5',
+  './routines.js?v=5', './tracker.js?v=5', './trackerViews.js?v=5', './library.js?v=5', './camera.js?v=5', './motion.js?v=5',
   './manifest.webmanifest', './cairo-arabic.woff2', './cairo-latin.woff2',
   './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon-180.png'
 ];
@@ -61,7 +61,7 @@ async function navigation(request) {
     return await networkFirst(request, 5000);
   } catch {
     const cache = await caches.open(VERSION);
-    return (await cache.match('./index.html')) || Response.error();
+    return (await cache.match('index.html')) || Response.error();
   }
 }
 
