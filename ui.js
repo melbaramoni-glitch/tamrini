@@ -139,3 +139,51 @@ export function debounce(fn, ms = 200) {
   let t = null;
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
+
+/* ---- rest timer (a pill that keeps running everywhere) ------- */
+let restEndsAt = 0;
+let restTotal = 0;
+let restTimer = null;
+
+export function beginRest(seconds, endsAt) {
+  restTotal = Math.max(1, seconds);
+  restEndsAt = endsAt || Date.now() + seconds * 1000;
+  const pill = document.getElementById('rest-pill');
+  if (pill) pill.dataset.show = 'true';
+  clearInterval(restTimer);
+  restTimer = setInterval(restTick, 1000);
+  restTick();
+}
+
+export function endRest() {
+  clearInterval(restTimer);
+  restTimer = null;
+  restEndsAt = 0;
+  const pill = document.getElementById('rest-pill');
+  if (pill) pill.dataset.show = 'false';
+}
+
+export function restRemaining() {
+  return Math.max(0, restEndsAt - Date.now());
+}
+
+export function addRest(seconds) {
+  if (!restEndsAt) return;
+  restEndsAt += seconds * 1000;
+  restTotal += seconds;
+  restTick();
+}
+
+export function restTick() {
+  const pill = document.getElementById('rest-pill');
+  if (!pill || !restEndsAt) return;
+  const left = restRemaining();
+  const label = document.getElementById('rest-pill-time');
+  if (label) label.textContent = mmss(left);
+  if (left <= 0) {
+    endRest();
+    beep(2);
+    haptic([30, 60, 30]);
+    toast('الراحة خلصت — يلا السِت اللي بعده');
+  }
+}

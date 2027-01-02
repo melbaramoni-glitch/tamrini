@@ -1,346 +1,379 @@
 /* ============================================================
-   session.js · the workout player
+   session.js · the workout screen (Logr's "log" screen)
    ------------------------------------------------------------
-   One-handed by design: the current exercise fills the screen,
-   one big button logs a set, the rest timer takes over the
-   bottom of the screen, and the screen is kept awake where the
-   browser allows it. Everything is persisted as it happens, so
-   closing the app mid-workout loses nothing.
+   Header: day, big timer, finish. Two stat tiles: sets and
+   volume. Then one card per exercise with a set table, exactly
+   the shape Logr uses, adapted to Arabic and to his plan.
+   Every set is written to the store the moment it is checked,
+   so an interrupted workout resumes where it stopped.
    ============================================================ */
 
 import { store } from './store.js';
 import { SESSIONS, currentWeek, targetFor, restFor, cueFor } from './programme.js';
-import { $, icon, esc, mmss, clockTime, toast, beep, haptic, todayKey, minutesSince } from './ui.js';
+import { routineOf, prescription } from './routines.js';
+import { bestByExercise, lastSetsFor, e1rm, fmtWeight, setVolume, compact } from './tracker.js';
+import { $, $$, icon, esc, clockTime, toast, beep, haptic, todayKey, minutesSince } from './ui.js';
+import { beginRest, endRest } from './ui.js';
 
-const RING_R = 88;
-const RING_C = 2 * Math.PI * RING_R;
+let tickTimer = null;
 
-let restTimer = null;
-let restLeft = 0;
-let restTotal = 0;
-let elapsedTimer = null;
-let wakeLock = null;
+/* ---- state -------------------------------------------------- */
 
-/* ---- state helpers ------------------------------------------ */
-
-function active() {
-  return store.state.active;
+function routine() {
+  const id = store.state.active?.routineId || store.state.routines.active || 'home';
+  return routineOf(id);
 }
 
-function ensureActive(key) {
-  const a = active();
-  if (a && a.sessionKey === key) return a;
-  const fresh = { sessionKey: key, date: todayKey(), startedAt: Date.now(), cursor: 0, sets: {} };
-  store.update((s) => { s.active = fresh; });
-  return fresh;
+/** The day being trained, from the active session. */
+function day() {
+  const r = routine();
+  const a = store.state.active;
+  const idx = a?.dayIndex ?? 0;
+  return r.days[Math.min(idx, r.days.length - 1)] || r.days[0];
+}
+
+function exercisesOf() {
+  const r = routine();
+  if (r.id === 'home') {
+    const key = store.state.active?.dayId || 'A';
+    return (SESSIONS[key] || SESSIONS.A).exercises.map((e) => ({
+      id: e.id, name: e.name, muscle: e.kind === 'cardio' ? 'cardio' : (e.name.includes('بطن') ? 'core' : 'legs'),
+      sets: targetFor(e, currentWeek(store.state.programmeStart)).sets,
+      reps: targetFor(e, currentWeek(store.state.programmeStart)).reps,
+      rest: restFor(e, currentWeek(store.state.programmeStart)),
+      unit: e.unit, cue: cueFor(e, currentWeek(store.state.programmeStart)), kind: e.kind
+    }));
+  }
+  return day().exercises;
+}
+
+function rxFor(ex) {
+  const r = routine();
+  if (r.id === 'home') {
+    return { sets: ex.sets, reps: ex.reps, repsList: null, weightHint: 0, label: `${ex.sets} × ${ex.reps} ${ex.unit || 'عدة'}` };
+  }
+  return prescription(ex, { week: currentWeek(store.state.programmeStart), tm: store.state.routines.tm });
+}
+
+function rowsFor(ex, rx) {
+  const a = store.state.active;
+  const stored = a?.entries?.[ex.id];
+  if (stored && stored.length) return stored;
+  const last = lastSetsFor(store.state.logs, ex.id, rx.sets);
+  return Array.from({ length: rx.sets }, (_, i) => {
+    const prev = last[i] || last[last.length - 1];
+    return {
+      reps: prev ? prev.reps : (rx.repsList ? rx.repsList[i] : rx.reps),
+      weight: prev ? prev.weight : (rx.weightHint || 0),
+      rpe: null, note: '', done: false, details: false
+    };
+  });
 }
 
 function patchActive(fn) {
   store.update((s) => { if (s.active) fn(s.active); });
 }
 
-function week() {
-  return currentWeek(store.state.programmeStart);
+function ensureActive() {
+  const state = store.state;
+  if (state.active) return state.active;
+  const r = routineOf(state.routines.active || 'home');
+  const idx = 0;
+  const fresh = {
+    routineId: r.id, dayIndex: idx, dayId: r.id === 'home' ? 'A' : r.days[idx].id,
+    dayName: r.id === 'home' ? SESSIONS.A.name : r.days[idx].name,
+    date: todayKey(), startedAt: Date.now(), paused: 0, entries: {}, restEndsAt: 0
+  };
+  store.update((s) => { s.active = fresh; });
+  return fresh;
 }
 
-function doneSets(ex) {
-  const a = active();
-  return (a && a.sets[ex.id]) || 0;
-}
-
-function exerciseDone(ex) {
-  return doneSets(ex) >= targetFor(ex, week()).sets;
-}
-
-function firstOpenIndex(session) {
-  const i = session.exercises.findIndex((ex) => !exerciseDone(ex));
-  return i === -1 ? session.exercises.length - 1 : i;
-}
-
-function completedCount(session) {
-  return session.exercises.filter((ex) => doneSets(ex) > 0).length;
+export function startSession({ routineId, dayIndex } = {}) {
+  const r = routineOf(routineId || store.state.routines.active || 'home');
+  let idx = typeof dayIndex === 'number' ? dayIndex : 0;
+  if (typeof dayIndex !== 'number' && r.id !== 'home') {
+    const last = store.state.lastDay?.[r.id];
+    idx = typeof last === 'number' ? (last + 1) % r.days.length : 0;
+  }
+  if (r.id === 'home' && typeof dayIndex !== 'number') {
+    const d = new Date().getDay();
+    idx = r.schedule?.[d] ?? 0;
+  }
+  const d = r.days[idx];
+  store.update((s) => {
+    s.active = {
+      routineId: r.id, dayIndex: idx,
+      dayId: r.id === 'home' ? ['A', 'B', 'C'][idx] || 'A' : d.id,
+      dayName: r.id === 'home' ? (SESSIONS[['A', 'B', 'C'][idx]] || SESSIONS.A).name : d.name,
+      date: todayKey(), startedAt: Date.now(), paused: 0, entries: {}, restEndsAt: 0
+    };
+  });
+  location.hash = '#/session';
 }
 
 /* ---- rendering ---------------------------------------------- */
 
-function dots(session, cursor) {
-  return session.exercises.map((ex, i) => {
-    const done = exerciseDone(ex);
-    const current = i === cursor;
-    return `<button class="ex-dot${done ? ' ex-dot--done' : ''}${current ? ' ex-dot--now' : ''}"
-      data-act="jump" data-i="${i}" aria-label="تمرين ${i + 1}: ${esc(ex.name)}"
-      aria-current="${current}">${done ? icon('check') : i + 1}</button>`;
-  }).join('');
+function setRow(ex, row, i, rx) {
+  const unit = rx.weightHint || row.weight ? 'كجم' : 'كجم';
+  return `<div class="set-row${row.done ? ' set-row--done' : ''}">
+    <span class="set-n">${i + 1}</span>
+    <label class="set-cell">
+      <input type="number" inputmode="numeric" min="0" step="1" value="${esc(row.reps)}"
+        data-field="reps" data-ex="${esc(ex.id)}" data-i="${i}" aria-label="عدة السِت ${i + 1}">
+    </label>
+    <label class="set-cell">
+      <input type="number" inputmode="decimal" min="0" step="2.5" value="${row.weight ? esc(fmtWeight(row.weight)) : ''}" placeholder="BW"
+        data-field="weight" data-ex="${esc(ex.id)}" data-i="${i}" aria-label="وزن السِت ${i + 1}">
+    </label>
+    <button class="set-check${row.done ? ' is-done' : ''}" data-act="toggle-set" data-ex="${esc(ex.id)}" data-i="${i}"
+      aria-label="${row.done ? 'الغِ السِت' : 'سجّل السِت'}">${icon('check')}</button>
+    <button class="set-more" data-act="row-details" data-ex="${esc(ex.id)}" data-i="${i}" aria-label="تفاصيل السِت">⋯</button>
+  </div>
+  ${row.details ? `<div class="set-details">
+    <div class="rpe-row">
+      <span class="tiny faint">RPE</span>
+      ${[6, 7, 8, 9, 10].map((v) => `<button class="rpe-chip${row.rpe === v ? ' is-on' : ''}" data-act="rpe" data-ex="${esc(ex.id)}" data-i="${i}" data-v="${v}">${v}</button>`).join('')}
+    </div>
+    <input class="set-note" type="text" placeholder="ملاحظة على السِت (اختياري)" value="${esc(row.note || '')}"
+      data-field="note" data-ex="${esc(ex.id)}" data-i="${i}">
+  </div>` : ''}`;
 }
 
-function exerciseCard(session, cursor) {
-  const ex = session.exercises[cursor];
-  const w = week();
-  const t = targetFor(ex, w);
-  const rest = restFor(ex, w);
-  const got = doneSets(ex);
-  const cue = cueFor(ex, w);
-  const isLast = cursor === session.exercises.length - 1;
-  const single = t.sets <= 1;                 // warm-up / cool-down: one tap, no set counting
-  const stepLabel = single
-    ? `تمرين ${cursor + 1} من ${session.exercises.length}`
-    : `تمرين ${cursor + 1} من ${session.exercises.length} · سِت ${Math.min(got + 1, t.sets)} من ${t.sets}`;
-  const actionLabel = single
-    ? (ex.kind === 'cooldown' ? 'خلصت التبريد' : 'خلصت التسخين')
-    : (got >= t.sets ? 'سِت زيادة' : 'خلصت السِت');
-
-  return `<section class="ex">
-    <div class="ex__head">
+function liftCard(ex) {
+  const rx = rxFor(ex);
+  const rows = rowsFor(ex, rx);
+  const done = rows.filter((r) => r.done).length;
+  const all = rows.length && done >= rows.length;
+  const cue = ex.cue || '';
+  return `<section class="lift${all ? ' lift--done' : ''}">
+    <header class="lift__head">
       <div>
-        <div class="ex__step">${stepLabel}</div>
-        <h2 class="ex__name">${esc(ex.name)}</h2>
-        <div class="ex__target">${esc(t.label)}</div>
+        <div class="lift__name">${esc(ex.name)}</div>
+        <div class="lift__sub">${esc(ex.muscle || '')} · ${done}/${rows.length} سِت${rx.label ? ' · ' + esc(rx.label) : ''}</div>
       </div>
-      ${single ? '' : `<span class="chip${got >= t.sets ? ' chip--success' : ''}">${got}/${t.sets}</span>`}
+      ${all ? `<span class="done-pill">${icon('check')} تم</span>` : `<span class="lift__count">${done}/${rows.length}</span>`}
+    </header>
+    ${cue ? `<div class="lift__cue">${esc(cue)}</div>` : ''}
+    <div class="set-table">
+      <div class="set-head"><span>سِت</span><span>عدة</span><span>كجم</span><span></span><span></span></div>
+      ${rows.map((row, i) => setRow(ex, row, i, rx)).join('')}
     </div>
-    <p class="ex__how">${esc(ex.how)}</p>
-    ${cue ? `<div class="ex__cue">${icon('pulse')} ${esc(cue)}</div>` : ''}
-    ${single ? '' : `<div class="ex__sets" aria-label="السِتات">${Array.from({ length: t.sets }, (_, i) =>
-      `<span class="pip${i < got ? ' pip--done' : (i === got ? ' pip--now' : '')}"></span>`).join('')}</div>`}
-    <div class="ex__actions">
-      <button class="btn btn--primary btn--lg" data-act="set">
-        ${icon('check')} ${actionLabel}
-      </button>
-      <button class="btn btn--ghost" data-act="skip">${isLast ? 'خلاص' : 'عدّي'}</button>
-    </div>
-    ${!single && rest > 0 ? `<div class="ex__rest">راحة ${rest} ثانية بين السِتات</div>` : ''}
+    <button class="add-set" data-act="add-set" data-ex="${esc(ex.id)}">+ زوّد سِت</button>
   </section>`;
 }
 
-/* ---- rest timer --------------------------------------------- */
-
-function paintRing() {
-  const bar = $('#rest-bar');
-  const label = $('#rest-time');
-  if (!bar || !label) return;
-  label.textContent = mmss(restLeft * 1000);
-  const pct = restTotal > 0 ? Math.max(0, restLeft / restTotal) : 0;
-  bar.style.strokeDasharray = String(RING_C);
-  bar.style.strokeDashoffset = String(RING_C * (1 - pct));
-  const ring = $('#rest-ring');
-  if (ring) ring.classList.toggle('ring--done', restLeft <= 0);
-}
-
-function openRest(seconds, nextLabel) {
-  const sheet = $('#rest-sheet');
-  const scrim = $('#scrim');
-  if (!sheet || !seconds) return;
-  restTotal = seconds;
-  restLeft = seconds;
-  const next = $('#rest-next');
-  if (next) next.innerHTML = nextLabel ? `بعدها: <b>${esc(nextLabel)}</b>` : 'خلصت التمارين 👌';
-  paintRing();
-  sheet.dataset.open = 'true';
-  scrim.dataset.open = 'true';
-  clearInterval(restTimer);
-  restTimer = setInterval(() => {
-    restLeft -= 1;
-    paintRing();
-    if (restLeft <= 0) endRest(true);
-  }, 1000);
-}
-
-function endRest(sound) {
-  clearInterval(restTimer);
-  restTimer = null;
-  const sheet = $('#rest-sheet');
-  const scrim = $('#scrim');
-  if (sheet) sheet.dataset.open = 'false';
-  if (scrim) scrim.dataset.open = 'false';
-  if (sound) {
-    beep(2);
-    haptic([30, 60, 30]);
-    toast('الراحة خلصت — يلا السِت اللي بعده');
+function totals() {
+  const a = store.state.active;
+  const exs = exercisesOf();
+  let done = 0;
+  let planned = 0;
+  let volume = 0;
+  for (const ex of exs) {
+    const rx = rxFor(ex);
+    const rows = rowsFor(ex, rx);
+    planned += rows.length;
+    for (const row of rows) {
+      if (row.done) { done += 1; volume += setVolume(row); }
+    }
   }
+  return { done, planned, volume };
 }
-
-function addRest(seconds) {
-  if (!restTimer) { openRest(seconds, null); return; }
-  restLeft += seconds;
-  restTotal = Math.max(restTotal, restLeft);
-  paintRing();
-}
-
-/* ---- screen wake -------------------------------------------- */
-
-async function keepAwake() {
-  if (!('wakeLock' in navigator)) return 'unsupported';
-  try {
-    wakeLock = await navigator.wakeLock.request('screen');
-    wakeLock.addEventListener('release', () => { wakeLock = null; });
-    return 'ok';
-  } catch {
-    return 'denied';
-  }
-}
-
-function releaseWake() {
-  try { wakeLock?.release(); } catch { /* already gone */ }
-  wakeLock = null;
-}
-
-/* ---- view ---------------------------------------------------- */
 
 export const sessionView = {
   name: 'session',
-  key: 'A',
 
-  render(key) {
-    const sessionKey = key || active()?.sessionKey || 'A';
-    const session = SESSIONS[sessionKey] || SESSIONS.A;
-    this.key = sessionKey;
-    const a = ensureActive(sessionKey);
-    const cursor = Math.min(a.cursor || 0, session.exercises.length - 1);
-    const w = week();
-    const total = session.exercises.length;
-    const pct = Math.round((completedCount(session) / total) * 100);
-
-    return `<div class="view player">
-      <header class="player__bar">
-        <button class="icon-btn" data-act="close" aria-label="اقفل التمرين">${icon('close')}</button>
-        <div class="player__meta">
-          <div class="player__title">${esc(session.name)}</div>
-          <div class="player__sub">الأسبوع ${w} · ${completedCount(session)} من ${total} تمرين</div>
+  render() {
+    const a = ensureActive();
+    const exs = exercisesOf();
+    const t = totals();
+    const r = routine();
+    return `<div class="view workout">
+      <header class="wk-head">
+        <div class="wk-top">
+          <div class="wk-title">
+            <div class="wk-day">${esc(a.dayName || day().name)}</div>
+            <div class="wk-sub">${esc(r.name)}</div>
+          </div>
+          <button class="btn btn--finish btn--sm" data-act="finish">خلّص</button>
         </div>
-        <div class="timer-chip num" id="elapsed">${clockTime(Date.now() - (a.startedAt || Date.now()))}</div>
+        <div class="wk-timer-row">
+          <span class="wk-timer num" id="wk-timer">${clockTime(Date.now() - a.startedAt - (a.paused || 0))}</span>
+          <button class="icon-btn icon-btn--dark" data-act="pause" aria-label="وقف الوقت مؤقتًا">${icon('timer')}</button>
+        </div>
       </header>
-      <div class="bar bar--accent"><i style="width:${pct}%"></i></div>
-      <nav class="ex-rail" aria-label="تمارين التمرين">${dots(session, cursor)}</nav>
-      ${exerciseCard(session, cursor)}
-      <button class="btn btn--success btn--block" data-act="finish">${icon('check')} خلصت التمرين</button>
-      <p class="tiny faint" style="text-align:center" id="wake-note"></p>
+
+      <div class="wk-stats">
+        <div class="stat-tile"><b>${t.done}/${t.planned}</b><span>سِت مخلص</span></div>
+        <div class="stat-tile"><b>${compact(t.volume)}</b><span>حجم (كجم)</span></div>
+      </div>
+
+      <div class="lifts">${exs.map(liftCard).join('')}</div>
+
+      <button class="btn btn--finish btn--block btn--lg" data-act="finish">${icon('check')} خلّص التمرين</button>
     </div>`;
   },
 
-  async mount() {
-    const a = active();
-    if (a) {
-      clearInterval(elapsedTimer);
-      elapsedTimer = setInterval(() => {
-        const node = $('#elapsed');
-        if (node && active()) node.textContent = clockTime(Date.now() - (active().startedAt || Date.now()));
-      }, 1000);
-    }
-    const wake = await keepAwake();
-    const note = $('#wake-note');
-    if (note) {
-      note.textContent = wake === 'ok'
-        ? 'الشاشة مش هتقفل طول التمرين'
-        : 'متصفحك مش بيسمح نثبت الشاشة — ممكن تقفل لوحدها، بس التمرين محفوظ';
-    }
-    document.addEventListener('visibilitychange', this._vis = async () => {
-      if (document.visibilityState === 'visible' && !wakeLock) await keepAwake();
-    });
+  mount() {
+    clearInterval(tickTimer);
+    tickTimer = setInterval(() => {
+      const a = store.state.active;
+      const node = $('#wk-timer');
+      if (a && node) node.textContent = clockTime(Date.now() - a.startedAt - (a.paused || 0));
+    }, 1000);
   },
 
-  unmount() {
-    clearInterval(elapsedTimer);
-    elapsedTimer = null;
-    if (this._vis) document.removeEventListener('visibilitychange', this._vis);
-    releaseWake();
-    endRest(false);
-  },
+  unmount() { clearInterval(tickTimer); },
 
   action(act, el) {
-    const session = SESSIONS[this.key] || SESSIONS.A;
-    const a = ensureActive(this.key);
-    const cursor = Math.min(a.cursor || 0, session.exercises.length - 1);
+    const a = ensureActive();
+    const exId = el?.dataset?.ex;
 
-    if (act === 'set') {
-      const ex = session.exercises[cursor];
-      const t = targetFor(ex, week());
-      const next = (doneSets(ex) || 0) + 1;
-      patchActive((s) => { s.sets[ex.id] = next; });
-      haptic(15);
-      const finished = next >= t.sets;
-      let label = '';
-      if (finished) {
-        const nextIndex = session.exercises.findIndex((e, i) => i > cursor && !exerciseDone(e));
-        if (nextIndex !== -1) {
-          patchActive((s) => { s.cursor = nextIndex; });
-          label = session.exercises[nextIndex].name;
-        } else if (cursor < session.exercises.length - 1) {
-          patchActive((s) => { s.cursor = cursor + 1; });
-          label = session.exercises[cursor + 1].name;
-        }
-      } else {
-        label = `${ex.name} — سِت ${next + 1}`;
-      }
-      const rest = restFor(ex, week());
-      rerender();
-      if (rest > 0) openRest(rest, label);
-      if (finished && !label) toast('خلصت التمارين كلها — اضغط "خلصت التمرين"');
-      return true;
-    }
-
-    if (act === 'skip') {
-      const nextIndex = session.exercises.findIndex((e, i) => i > cursor);
-      if (nextIndex === -1) { toast('ده آخر تمرين في التمرين'); return true; }
-      patchActive((s) => { s.cursor = nextIndex; });
+    if (act === 'toggle-set') {
+      const i = Number(el.dataset.i);
+      const ex = exercisesOf().find((e) => e.id === exId);
+      const rows = rowsFor(ex, rxFor(ex));
+      const row = rows[i];
+      if (!row) return true;
+      if (row.done) { undoSet(ex, row, i); rerender(); return true; }
+      logSet(ex, row, i);
       rerender();
       return true;
     }
 
-    if (act === 'jump') {
-      patchActive((s) => { s.cursor = Number(el.dataset.i) || 0; });
+    if (act === 'add-set') {
+      const ex = exercisesOf().find((e) => e.id === exId);
+      const rx = rxFor(ex);
+      const rows = rowsFor(ex, rx);
+      const last = rows[rows.length - 1];
+      patchActive((s) => {
+        s.entries = s.entries || {};
+        s.entries[exId] = [...rows, { reps: last?.reps ?? rx.reps, weight: last?.weight ?? 0, rpe: null, note: '', done: false, details: false }];
+      });
       rerender();
       return true;
     }
 
-    if (act === 'finish') return finish(session);
-
-    if (act === 'close') {
-      const any = Object.keys(a.sets || {}).length > 0;
-      if (any && !confirm('تسيب التمرين؟ اللي عملته محفوظ وهتلاقيه لما ترجع.')) return true;
-      location.hash = '#/today';
+    if (act === 'row-details') {
+      const i = Number(el.dataset.i);
+      const ex = exercisesOf().find((e) => e.id === exId);
+      const rows = rowsFor(ex, rxFor(ex));
+      patchActive((s) => {
+        s.entries = s.entries || {};
+        s.entries[exId] = rows.map((r, k) => (k === i ? { ...r, details: !r.details } : r));
+      });
+      rerender();
       return true;
     }
 
-    if (act === 'rest-skip') { endRest(false); return true; }
-    if (act === 'rest-add') { addRest(20); return true; }
+    if (act === 'rpe') {
+      const i = Number(el.dataset.i);
+      const v = Number(el.dataset.v);
+      const ex = exercisesOf().find((e) => e.id === exId);
+      const rows = rowsFor(ex, rxFor(ex));
+      patchActive((s) => {
+        s.entries = s.entries || {};
+        s.entries[exId] = rows.map((r, k) => (k === i ? { ...r, rpe: r.rpe === v ? null : v } : r));
+      });
+      rerender();
+      return true;
+    }
+
+    if (act === 'pause') {
+      patchActive((s) => { s.paused = s.paused ? 0 : Date.now() - s.startedAt; });
+      toast(a.paused ? 'الوقت شغال تاني' : 'الوقت واقف');
+      return true;
+    }
+
+    if (act === 'finish') return finish();
+    if (act === 'close') { location.hash = '#/today'; return true; }
     return false;
+  },
+
+  /** Keep typed values in the store as he types, not only on check. */
+  input(el) {
+    const exId = el.dataset.ex;
+    const i = Number(el.dataset.i);
+    const field = el.dataset.field;
+    const ex = exercisesOf().find((e) => e.id === exId);
+    if (!ex) return;
+    const rows = rowsFor(ex, rxFor(ex));
+    const value = field === 'note' ? el.value : Number(el.value) || 0;
+    patchActive((s) => {
+      s.entries = s.entries || {};
+      s.entries[exId] = rows.map((r, k) => (k === i ? { ...r, [field]: value } : r));
+    });
   }
 };
 
-/* ---- actions ------------------------------------------------ */
+/* ---- logging ------------------------------------------------ */
 
-function finish(session) {
-  const a = active();
-  if (!a) return true;
-  const count = completedCount(session);
-  if (count === 0) { toast('لسه مفيش تمرين مسجل', { warn: true }); return true; }
-  const minutes = Math.max(1, minutesSince(Date.now() - (a.startedAt || Date.now())));
-  const total = session.exercises.length;
-  const partial = count < total;
+function logSet(ex, row, i) {
+  const a = store.state.active;
+  const before = bestByExercise(store.state.logs).find((b) => b.exId === ex.id);
+  const entry = {
+    id: `set-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    date: a.date, routineId: a.routineId, dayId: a.dayId, dayName: a.dayName,
+    exId: ex.id, exName: ex.name, muscle: ex.muscle,
+    index: i, weight: Number(row.weight) || 0, reps: Number(row.reps) || 0,
+    rpe: row.rpe || null, note: row.note || '', ts: Date.now()
+  };
+  const isPr = entry.weight > 0 && (!before || entry.weight > before.weight || e1rm(entry.weight, entry.reps) > before.e1rm);
+
+  store.update((s) => {
+    s.logs.push({ ...entry, pr: isPr });
+    s.active.entries[ex.id] = rowsFor(ex, rxFor(ex)).map((r, k) => (k === i ? { ...r, done: true } : r));
+  });
+  haptic(15);
+  const rest = ex.rest || 60;
+  if (rest > 0) {
+    const endsAt = Date.now() + rest * 1000;
+    patchActive((s) => { s.restEndsAt = endsAt; });
+    beginRest(rest, endsAt);
+  }
+  if (isPr) { beep(2); toast(`🏅 رقم قياسي جديد: ${ex.name} ${fmtWeight(entry.weight)} كجم × ${entry.reps}`); }
+}
+
+function undoSet(ex, row, i) {
+  const a = store.state.active;
+  store.update((s) => {
+    const idx = s.logs.findIndex((l) => l.date === a.date && l.exId === ex.id && l.index === i);
+    if (idx !== -1) s.logs.splice(idx, 1);
+    s.active.entries[ex.id] = rowsFor(ex, rxFor(ex)).map((r, k) => (k === i ? { ...r, done: false } : r));
+  });
+  haptic(8);
+}
+
+/* ---- finish ------------------------------------------------- */
+
+function finish() {
+  const a = store.state.active;
+  if (!a) { location.hash = '#/today'; return true; }
+  const t = totals();
+  if (!t.done) { toast('لسه مفيش سِت مسجل', { warn: true }); return true; }
+  const minutes = Math.max(1, minutesSince(Date.now() - a.startedAt - (a.paused || 0)));
+  const exs = exercisesOf();
+  const exercises = exs.filter((ex) => rowsFor(ex, rxFor(ex)).some((r) => r.done)).length;
+  const prs = store.state.logs.filter((l) => l.date === a.date && l.pr && l.routineId === a.routineId).map((l) => l.exName);
 
   store.update((s) => {
     s.sessions[a.date] = {
-      sessionKey: a.sessionKey,
-      sets: { ...a.sets },
-      exercises: count,
-      minutes,
-      finishedAt: new Date().toISOString(),
-      partial
+      sessionKey: a.dayId, dayId: a.dayId, dayName: a.dayName, routineId: a.routineId,
+      sets: t.done, exercises, minutes, volume: Math.round(t.volume),
+      finishedAt: new Date().toISOString(), partial: t.done < t.planned,
+      prs: [...new Set(prs)]
     };
+    s.lastDay = { ...(s.lastDay || {}), [a.routineId]: a.dayIndex };
     s.active = null;
   });
-  beep(3);
+  endRest();
+  beep(2);
   haptic([20, 40, 20]);
-  toast(partial ? `سجلنا ${count} من ${total} — ${minutes} دقيقة. مش مشكلة، كمّل بعدين` : `تمام! ${session.name} خلص — ${minutes} دقيقة`);
-  location.hash = '#/today';
+  location.hash = '#/summary';
   return true;
 }
 
-/* Re-render just the player, keeping the rest sheet untouched. */
 function rerender() {
   const host = $('#view');
-  if (!host) return;
-  const a = active();
-  if (!a) return;
-  host.innerHTML = sessionView.render(a.sessionKey);
+  if (!host || !store.state.active) return;
+  host.innerHTML = sessionView.render();
 }

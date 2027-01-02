@@ -9,7 +9,7 @@
 
 import { dateKey, todayKey } from './ui.js';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 const KEY = 'tamrini.state';
 const LEGACY = {
   start: 'tamrini.start',
@@ -31,8 +31,10 @@ function defaults() {
     version: SCHEMA_VERSION,
     programmeStart: startOfWeekKey(),
     sessions: {},          // 'YYYY-MM-DD' -> { sessionKey, sets, exercises, minutes, finishedAt, partial }
-    active: null,          // { sessionKey, date, startedAt, sets: { exId: n }, cursor }
-    settings: { reminder: false, sound: true, haptics: true },
+    logs: [],              // every set ever logged: { id, date, routineId, dayId, exId, exName, muscle, index, weight, reps, rpe, note, ts }
+    active: null,          // { routineId, dayId, date, startedAt, cursor, entries: { exId: [ {w,r,rpe,note} ] }, restEndsAt }
+    settings: { reminder: false, sound: true, haptics: true, unit: 'kg' },
+    routines: { active: 'home', tm: { squat: 40, bench: 40, dead: 60, press: 25 } },
     prayer: null,          // { date, timings, sunrise, hijri, fetchedAt }
     reminderLog: {},       // 'YYYY-MM-DD.Fajr' -> true
     ui: { lastTab: 'today' }
@@ -73,10 +75,21 @@ function readLegacy() {
 
 const migrations = [
   {
-    // v1 loose keys -> v2 document
+    // v1 kept five loose keys; v2 made one versioned document
     from: 1,
     to: 2,
     run: (s) => s
+  },
+  {
+    // v2 stored only "how many exercises"; v3 stores every set with weight, reps, RPE and note
+    from: 2,
+    to: 3,
+    run: (s) => ({
+      ...s,
+      logs: Array.isArray(s.logs) ? s.logs : [],
+      routines: s.routines && s.routines.active ? s.routines : { active: 'home', tm: { squat: 40, bench: 40, dead: 60, press: 25 } },
+      settings: { ...(s.settings || {}), unit: (s.settings && s.settings.unit) || 'kg' }
+    })
   }
 ];
 
@@ -102,6 +115,8 @@ function hydrate(doc) {
     version: SCHEMA_VERSION,
     settings: { ...base.settings, ...(doc.settings || {}) },
     sessions: { ...(doc.sessions || {}) },
+    logs: Array.isArray(doc.logs) ? doc.logs : [],
+    routines: { ...base.routines, ...(doc.routines || {}), tm: { ...base.routines.tm, ...((doc.routines || {}).tm || {}) } },
     reminderLog: { ...(doc.reminderLog || {}) },
     ui: { ...base.ui, ...(doc.ui || {}) },
     programmeStart: doc.programmeStart || base.programmeStart
@@ -152,6 +167,7 @@ export const store = {
   resetProgress() {
     this.update((s) => {
       s.sessions = {};
+      s.logs = [];
       s.active = null;
       s.programmeStart = startOfWeekKey();
       s.reminderLog = {};

@@ -5,10 +5,14 @@
 import { store } from './store.js';
 import { todayView, prayerView, progressView } from './views.js';
 import { sessionView } from './session.js';
+import { historyView, summaryView, routinesView } from './trackerViews.js';
 import { loadTimings } from './prayer.js';
-import { $, $$ } from './ui.js';
+import { $, $$, beginRest, endRest, addRest, restRemaining } from './ui.js';
 
-const routes = { today: todayView, prayer: prayerView, progress: progressView, session: sessionView };
+const routes = {
+  today: todayView, history: historyView, progress: progressView, prayer: prayerView,
+  session: sessionView, summary: summaryView, routines: routinesView
+};
 let current = null;
 let currentName = '';
 
@@ -60,10 +64,8 @@ document.addEventListener('click', async (event) => {
     location.hash = `#/${el.dataset.tab}`;
     return;
   }
-  if (act.startsWith('rest-')) {
-    // the rest sheet lives outside the view; the player owns it
-    if (sessionView.action(act, el)) return;
-  }
+  if (act === 'rest-add') { addRest(20); return; }
+  if (act === 'rest-skip') { endRest(); return; }
   if (current?.action && await current.action(act, el)) return;
 });
 
@@ -79,6 +81,12 @@ document.addEventListener('keydown', (event) => {
 window.addEventListener('hashchange', () => render());
 window.addEventListener('tamrini:rerender', () => render({ scroll: false }));
 
+document.addEventListener('input', (event) => {
+  const el = event.target.closest('input, textarea');
+  if (!el) return;
+  current?.input?.(el);
+});
+
 /* one clock for every countdown on screen */
 setInterval(() => { current?.tick?.(); }, 1000);
 
@@ -91,6 +99,8 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---- boot ---------------------------------------------------- */
 render();
+const restLeft = store.state.active?.restEndsAt;
+if (restLeft && restLeft > Date.now()) beginRest(1, restLeft);
 loadTimings().then((result) => {
   if (!result.timings) return;
   if (currentName !== 'session') render({ scroll: false });

@@ -18,6 +18,8 @@ import {
   $, $$, icon, esc, toast, beep, haptic, humanLeft, longDate, greeting, todayKey,
   fromKey, askNotifications, DAY_NAMES
 } from './ui.js';
+import { startSession } from './session.js';
+import { routineOf } from './routines.js';
 
 /* ---- shared pieces ------------------------------------------ */
 
@@ -121,16 +123,24 @@ export const todayView = {
         <p class="hero__lead">${esc(lead)}</p>
       </section>
 
-      ${sessionCard(state, key, done, week)}
+      ${state.routines.active && state.routines.active !== 'home'
+        ? routineCard(state)
+        : sessionCard(state, key, done, week)}
       ${prayerMini(state, now)}
       ${progressMini(state)}
     </div>`;
   },
 
   action(act, el) {
+    if (act === 'start-routine') {
+      startSession({ routineId: store.state.routines.active });
+      return true;
+    }
     if (act === 'start') {
-      const key = el.dataset.key || sessionFor(new Date());
-      if (key) location.hash = `#/session/${key}`;
+      if (store.state.active) { location.hash = '#/session'; return true; }
+      const key = el.dataset.key || sessionFor(new Date()) || 'A';
+      const idx = ['A', 'B', 'C'].indexOf(key);
+      startSession({ routineId: 'home', dayIndex: idx >= 0 ? idx : 0 });
       return true;
     }
     if (act === 'reload-prayer') { refreshPrayer(); return true; }
@@ -151,6 +161,25 @@ export const todayView = {
   mount() { this.tick(); }
 };
 
+function routineCard(state) {
+  const r = routineOf(state.routines.active);
+  const last = state.lastDay?.[r.id];
+  const idx = typeof last === 'number' ? (last + 1) % r.days.length : 0;
+  const d = r.days[idx];
+  return `<section class="card fade-in">
+    <div class="card-head">
+      <div>
+        <div class="h2">${esc(d.name)}</div>
+        <div class="sub">${esc(r.name)} · ${d.exercises.length} تمرين</div>
+      </div>
+      <span class="chip chip--accent">${esc(r.tag || '')}</span>
+    </div>
+    <div class="session__list" style="margin-top:var(--space-4)">${d.exercises.slice(0, 4).map((e) => `<span>${esc(e.name)}</span>`).join('')}${d.exercises.length > 4 ? `<span>+${d.exercises.length - 4}</span>` : ''}</div>
+    <button class="btn btn--primary btn--lg btn--block" style="margin-top:var(--space-4)" data-act="start-routine">${icon('play')} ابدأ التمرين</button>
+    <button class="btn btn--quiet btn--block btn--sm" style="margin-top:var(--space-2)" data-act="tab" data-tab="routines">غيّر الخطة</button>
+  </section>`;
+}
+
 function sessionCard(state, key, done, week) {
   if (done) {
     const s = SESSIONS[done.sessionKey] || SESSIONS[key] || SESSIONS.A;
@@ -170,8 +199,8 @@ function sessionCard(state, key, done, week) {
   if (key) {
     const s = SESSIONS[key];
     const { sets } = sessionProgress(state, s);
-    const live = state.active && state.active.sessionKey === key ? state.active : null;
-    const liveSets = live ? Object.values(live.sets || {}).reduce((n, v) => n + v, 0) : 0;
+    const live = state.active && (state.active.dayId === key || state.active.sessionKey === key) ? state.active : null;
+    const liveSets = live ? Object.values(live.entries || {}).reduce((n, arr) => n + arr.filter((r) => r.done).length, 0) : 0;
     const names = s.exercises.filter((e) => e.kind !== 'warmup' && e.kind !== 'cooldown').map((e) => e.name);
     return `<section class="card fade-in">
       <div class="session">
