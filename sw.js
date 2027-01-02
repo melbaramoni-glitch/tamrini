@@ -6,7 +6,7 @@
    only network dependency: network-first, cached copy after.
    ============================================================ */
 
-const VERSION = 'tamrini-v3.0.1';
+const VERSION = 'tamrini-v3.0.2';
 const SHELL = [
   './', './index.html', './styles.css', './tokens.css', './components.css', './app.css',
   './app.js', './ui.js', './store.js', './programme.js', './prayer.js', './views.js', './session.js',
@@ -75,5 +75,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (req.mode === 'navigate') { event.respondWith(navigation(req)); return; }
+  // code and styles always come from the network when there is one, so a
+  // deploy lands on the first visit instead of waiting for a cache to expire
+  if (req.destination === 'script' || req.destination === 'style' || req.destination === 'worker') {
+    event.respondWith(networkFirst(req, 3500));
+    return;
+  }
   event.respondWith(cacheFirst(req));
 });
