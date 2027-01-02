@@ -360,3 +360,22 @@ body.in-session .app{ padding-bottom:calc(var(--safe-b) + var(--space-6)); }
 /* the pill must be fully gone when idle ---------------------- */
 .rest-pill[data-show="false"]{ transform:translate(-50%,260%); opacity:0; visibility:hidden; pointer-events:none; }
 .rest-pill{ opacity:1; visibility:visible; }
+
+/* ---- records (PR / 1RM / volume per muscle) ------------------ */
+.rec { display: flex; flex-direction: column; margin-top: var(--space-4); }
+.rec__row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  padding: var(--space-3) 0; border-bottom: 1px solid var(--line);
+}
+.rec__row:last-child { border-bottom: 0; padding-bottom: 0; }
+.rec__name { font-weight: 650; font-size: 0.95rem; line-height: 1.25; }
+.rec__name span { display: block; font-weight: 500; font-size: 0.72rem; color: var(--text-3); margin-top: 2px; }
+.rec__nums { text-align: end; display: flex; flex-direction: column; gap: 2px; }
+.rec__nums b { font-size: 0.95rem; }
+.rec__nums span { font-size: 0.72rem; color: var(--text-3); }
+.mus { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-4); }
+.mus__row { display: grid; grid-template-columns: 68px 1fr 42px; align-items: center; gap: var(--space-3); }
+.mus__label { font-size: 0.8rem; color: var(--text-2); }
+.mus__bar { height: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.mus__bar i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.mus__val { font-size: 0.78rem; color: var(--text-3); text-align: end; }

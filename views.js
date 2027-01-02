@@ -18,6 +18,9 @@ import {
   $, $$, icon, esc, toast, beep, haptic, humanLeft, longDate, greeting, todayKey,
   fromKey, askNotifications, DAY_NAMES
 } from './ui.js';
+import {
+  compact, fmtWeight, bestByExercise, muscleVolume, e1rmSeries, lineChart, muscleLabel
+} from './tracker.js';
 import { startSession } from './session.js';
 import { routineOf } from './routines.js';
 
@@ -390,6 +393,62 @@ export const prayerView = {
 /* ============================================================
    PROGRESS
    ============================================================ */
+/* Personal records, estimated 1RM and volume per muscle, all from the logged sets. */
+function recordsSection(state) {
+  const logs = state.logs || [];
+  if (!logs.length) {
+    return `<section class="card fade-in">
+      <div class="h2">سجلاتك</div>
+      <p class="muted tiny" style="margin-top:var(--space-2)">أول ما تسجل أول سِت، هنا هتلاقي أرقامك القياسية وأقصى وزن تقديري لكل تمرين.</p>
+    </section>`;
+  }
+  const best = bestByExercise(logs).slice(0, 6);
+  const muscles = muscleVolume(logs, 30).slice(0, 6);
+  const top = best[0];
+  const series = top ? e1rmSeries(logs, top.exId) : [];
+  const maxMus = Math.max(1, ...muscles.map((m) => m.volume));
+
+  const recRows = best.map((b) => `<div class="rec__row">
+      <div class="rec__name">${esc(b.name || '')}<span>${esc(muscleLabel(b.muscle))}</span></div>
+      <div class="rec__nums"><b class="num">${fmtWeight(b.weight)} × ${b.reps}</b><span class="num">1RM ${Math.round(b.e1rm)}</span></div>
+    </div>`).join('');
+
+  const musRows = muscles.map((m) => `<div class="mus__row">
+      <span class="mus__label">${esc(muscleLabel(m.muscle))}</span>
+      <span class="mus__bar"><i style="width:${Math.max(4, Math.round((m.volume / maxMus) * 100))}%"></i></span>
+      <span class="mus__val num">${compact(m.volume)}</span>
+    </div>`).join('');
+
+  return `
+    <section class="card fade-in">
+      <div class="card-head">
+        <div class="h2">سجلاتك</div>
+        <span class="chip">أفضل سِت</span>
+      </div>
+      <div class="rec">${recRows}</div>
+      <p class="tiny faint" style="margin-top:var(--space-3)">الـ1RM تقدير من أحسن سِت سجلته، مش تجربة حقيقية.</p>
+    </section>
+
+    ${series.length > 1 ? `<section class="card fade-in">
+      <div class="card-head">
+        <div>
+          <div class="h2">تطور ${esc(top.name || '')}</div>
+          <div class="sub">أقصى وزن تقديري · ${series.length} تمرين</div>
+        </div>
+        <span class="chip chip--accent">${Math.round(series[series.length - 1].value)} كجم</span>
+      </div>
+      <div class="chart-wrap">${lineChart(series)}</div>
+    </section>` : ''}
+
+    ${muscles.length ? `<section class="card fade-in">
+      <div class="card-head">
+        <div class="h2">الحجم لكل عضلة</div>
+        <span class="chip">30 يوم</span>
+      </div>
+      <div class="mus">${musRows}</div>
+    </section>` : ''}`;
+}
+
 export const progressView = {
   name: 'progress',
 
@@ -442,6 +501,8 @@ export const progressView = {
           <span><i class="dot" style="background:var(--surface-3);display:inline-block;margin-inline-end:6px"></i>لسه</span>
         </div>
       </section>
+
+      ${recordsSection(state)}
 
       <section class="card fade-in">
         <div class="h2">إعادة الضبط</div>
